@@ -89,3 +89,12 @@ def list_instances(limit: int = Query(default=50, ge=1, le=MAX_INSTANCES)) -> di
         'instances': list(instances.values()),
         'note': 'Freshness describes observation age, not host health. Missing data is not zero or proof of outage.',
     }
+
+
+@app.get('/v1/unifi', dependencies=[Depends(require_token)])
+def unifi_summary(window_minutes: int = Query(default=5)) -> dict:
+    """Summarize existing UniFi Loki records without collecting or changing devices."""
+    from daystrom.unifi import cached_unifi, WINDOWS
+    if window_minutes not in WINDOWS:
+        raise HTTPException(status_code=422, detail='window_minutes must be 5, 60 or 1440')
+    return cached_unifi(window_minutes)

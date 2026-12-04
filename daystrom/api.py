@@ -98,3 +98,9 @@ def unifi_summary(window_minutes: int = Query(default=5)) -> dict:
     if window_minutes not in WINDOWS:
         raise HTTPException(status_code=422, detail='window_minutes must be 5, 60 or 1440')
     return cached_unifi(window_minutes)
+
+
+@app.get('/v1/attention', dependencies=[Depends(require_token)])
+def attention_summary() -> dict:
+    from daystrom.attention import cached_attention
+    return cached_attention(lambda: list_instances(limit=MAX_INSTANCES))

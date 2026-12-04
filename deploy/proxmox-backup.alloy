@@ -1,0 +1,18 @@
+// Append to the EXISTING /etc/alloy/config.alloy on each Proxmox node.
+// This reuses its existing loki.write.default endpoint/authentication.
+// New component: do not add it twice. Validate the full config before restart.
+local.file_match "proxmox_backups" {
+  path_targets = [{
+    "__path__" = "/var/log/vzdump/*.log",
+    "host"     = constants.hostname,
+    "job"      = "proxmox_backup",
+    "app"      = "proxmox",
+    "log_type" = "backup",
+  }]
+}
+
+loki.source.file "proxmox_backups" {
+  targets       = local.file_match.proxmox_backups.targets
+  forward_to    = [loki.write.default.receiver]
+  tail_from_end = true
+}

@@ -104,3 +104,10 @@ def unifi_summary(window_minutes: int = Query(default=5)) -> dict:
 def attention_summary() -> dict:
     from daystrom.attention import cached_attention
     return cached_attention(lambda: list_instances(limit=MAX_INSTANCES))
+
+
+@app.get('/v1/attention/rules', dependencies=[Depends(require_token)])
+def attention_rules() -> dict:
+    """Describe detector requirements without exposing selectors or reading any feeds."""
+    from daystrom.attention import rule_catalog
+    return rule_catalog()

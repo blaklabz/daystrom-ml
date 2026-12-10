@@ -1,0 +1,25 @@
+name: Daystrom detection and API regression tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python: ['3.10', '3.12']
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install 'fastapi>=0.100,<1' 'httpx>=0.27,<1' 'SQLAlchemy>=2,<3' python-dotenv 'psycopg[binary]>=3.1,<4'
+      - run: python -m unittest discover -s tests
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'

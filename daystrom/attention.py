@@ -22,15 +22,24 @@ LOG_FEEDS = {
     'sable': ('ATTENTION_SABLE_SELECTOR', '{app="sable",log_type=~"api|application"}'),
     'vesper': ('ATTENTION_VESPER_SELECTOR', ''),
     'backups': ('ATTENTION_BACKUP_SELECTOR', '{job="proxmox_backup"}'),
+    'system': ('ATTENTION_SYSTEM_SELECTOR', ''),
 }
 RULES = (
     ('backup_failed', r'backup.*(?:fail|error)|vzdump.*(?:fail|error)', 1, 'critical', 'Backup failure reported'),
     ('missed_job', r'(?:scheduled|nightly|homework|haiku).*?(?:missed|overdue|stalled|stuck)', 1, 'warning', 'Background job needs attention'),
+    ('out_of_memory', r'\boom-kill(?:er)?\b|\bout of memory: killed process\b|\bmemory cgroup out of memory\b', 1, 'critical', 'Out-of-memory process kill reported'),
+    ('storage_full', r'\bno space left on device\b|\bread-only file system\b|\bdisk quota exceeded\b', 1, 'critical', 'Storage write failure reported'),
+    ('database_failed', r'\btoo many (?:connections|clients)\b|remaining connection slots are reserved|\bdatabase is locked\b|\bconnection pool (?:exhausted|timeout)\b', 3, 'warning', 'Repeated database connection or capacity errors'),
+    ('generation_failed', r'\bgeneration\.rejected\b|\b(?:llm|observation)\.failed\b', 3, 'warning', 'Repeated incomplete or failed responses'),
+    ('answer_unsupported', r'\bfacts\.(?:answer_rejected|support_failed)\b|\bfacts\.support_checked\b[^\n]*accepted=False[^\n]*rewritten=True', 3, 'warning', 'Repeated answer grounding failures'),
+    ('journal_moments_unavailable', r'Journal moments omitted: model validation failed', 1, 'info', 'Journal optional moments unavailable'),
+    ('watch_startup_failed', r'\bwatch\.startup_failed\b', 1, 'warning', 'Watch startup failed'),
+    ('service_restart_loop', r'Start request repeated too quickly|Scheduled restart job[^\n]*restart counter is at (?:[3-9]|[1-9]\d+)\b|\bCrashLoopBackOff\b', 1, 'warning', 'Service restart loop reported'),
     ('homework_failed', r'homework.*(?:batch_failed|validation failed|reference_only|batch_flagged|did not complete)', 3, 'warning', 'Repeated homework review failures'),
     ('ghostframe_stale', r'(?:ghostframe|screenshot|frame|commentary).*?(?:stale|too old|lagging|expired)', 1, 'warning', 'Ghostframe freshness problem reported'),
-    ('speech_failed', r'transcript did not match|(?:transcri|audio decod|tts|playback).*?(?:fail|error)', 3, 'warning', 'Repeated speech or audio failures'),
+    ('speech_failed', r'\b(?:synthesis|transcription|capture)\.(?:failed|decode_failed|stream_failed)\b|transcript did not match|(?:transcri|audio decod|tts|playback).*?(?:fail|error)', 3, 'warning', 'Repeated speech or audio failures'),
     ('discord_disconnected', r'discord.*(?:disconnect|reconnect|connection.*lost)', 3, 'warning', 'Repeated Discord connection trouble'),
-    ('lookup_failed', r'LOOKUP_FAILED|ghostwebz.*(?:failed|unavailable)|lookup.*(?:failed|timeout)', 3, 'warning', 'Repeated web lookup failures'),
+    ('lookup_failed', r'LOOKUP_(?:FAILED|TIMEOUT|NOT_CONFIGURED|CONFIG_ERROR)|ghostwebz.*(?:failed|unavailable|status=busy|status=unavailable)|lookup.*(?:failed|timeout)', 3, 'warning', 'Repeated web lookup failures'),
     ('backend_failed', r'backend.*(?:error|fail)|HTTP[^\n]*\b50[0-9]\b|\|\s*ERROR\s*\||Bot error:|"level"\s*:\s*"error"', 3, 'warning', 'Repeated application errors'),
 )
 RECOVERY = re.compile(r'backup.*(?:completed successfully|finished successfully)|vzdump.*finished.*success', re.I)
@@ -64,11 +73,33 @@ def log_signals(events, feed, now):
             if not isinstance(record, dict): record = {}
         except (ValueError, TypeError):
             record = {}
-        message = str(record.get('message') or raw)
+        message = str(record.get('message') or ('' if record.get('event') else raw))
+        # Prompt/transcript content is not an operational incident, even when it
+        # quotes a real-looking error. Actual structured operational fields stay visible.
+        if record.get('logger') == 'sable.prompt' or record.get('role') in ('user','assistant','system'):
+            continue
+        if re.search(r'\|\s*sable\.prompt\s*\||^\s*\[(?:assistant|user|system)\]', message, re.I):
+            continue
+        if record.get('canceled') is True or (record.get('event') == 'synthesis.failed' and record.get('reason') == 'Speech canceled.'):
+            continue
         searchable = str(record.get('event') or '') + ' ' + message
+        if record.get('reason'):
+            searchable += ' reason=' + str(record['reason'])
+        error = record.get('error')
+        if error:
+            searchable += ' ' + str(error.get('message','') if isinstance(error,dict) else error)
+        if record.get('accepted') is False:
+            searchable += ' accepted=False'
+        if record.get('rewritten') is True:
+            searchable += ' rewritten=True'
+        status = record.get('status')
+        if type(status) is int and 500 <= status <= 599:
+            searchable += ' HTTP ' + str(status)
+        if record.get('event') == 'playback.finished' and record.get('reason') == 'error':
+            searchable += ' playback error'
         if str(record.get('level') or '').lower() == 'error': searchable += ' | ERROR |'
         host = str(record.get('host') or event.host or feed)[:200]
-        service = str(record.get('service') or record.get('logger') or event.app or event.labels.get('job') or feed)[:100]
+        service = str(record.get('service') or record.get('unit') or event.labels.get('unit') or event.app or record.get('logger') or event.labels.get('job') or feed)[:100]
         # Only an explicit backup task identity can close a matching failure.
         task_match = re.search(r'\bUPID:[^\s]+', searchable)
         task = str(record.get('upid') or record.get('task_id') or (task_match.group(0) if task_match else ''))[:200]
@@ -103,6 +134,24 @@ def log_signals(events, feed, now):
     return result
 
 
+def fresh_metric(reading, now, *, cpu=False):
+    """Validate timestamp and numeric range independently of an API freshness flag."""
+    if not isinstance(reading, dict) or reading.get('fresh') is not True:
+        return None
+    value, age = reading.get('value'), reading.get('age_seconds')
+    if any(not isinstance(v,(int,float)) or isinstance(v,bool) or not math.isfinite(v) for v in (value,age)):
+        return None
+    if value < 0 or (not cpu and value > 100) or not 0 <= age <= 900:
+        return None
+    try:
+        stamp = datetime.fromisoformat(str(reading.get('window_end')).replace('Z','+00:00'))
+    except ValueError:
+        return None
+    if stamp.tzinfo is None or not -30 <= (now-stamp).total_seconds() <= 900:
+        return None
+    return value, stamp
+
+
 def metric_signals(data, history, now):
     items = []
     excluded = {name.strip() for name in os.getenv('ATTENTION_EXCLUDED_HOSTS', '').split(',') if name.strip()}
@@ -115,13 +164,28 @@ def metric_signals(data, history, now):
         if valid_ages and min(valid_ages) > 1800:
             items.append(item('missing_telemetry', name, 'Node telemetry is overdue', now, source='node_metrics',
                               detail=f'Newest returned metric is {int(min(valid_ages)/60)} minutes old. This does not establish an outage. Retired nodes must be excluded explicitly.'))
+        for metric, warning, critical, title in (
+                ('cpu_used_pct', 85, 95, 'CPU utilization'),
+                ('memory_used_pct', 85, 95, 'Memory utilization'),
+                ('disk_used_pct_max', 75, 90, 'Maximum disk utilization')):
+            sample = fresh_metric(observations.get(metric), now, cpu=metric == 'cpu_used_pct')
+            if sample is None:
+                continue
+            value, stamp = sample
+            if value >= warning:
+                items.append(item('high_'+metric, name, title+' is above threshold', stamp,
+                    severity='critical' if value >= critical else 'warning', source='node_metrics',
+                    detail=f'{value:.1f}% observed at {iso(stamp)}. Warning {warning}%, critical {critical}%. '
+                    'This is a fresh snapshot, not proof of sustained load, an outage or recovery.'))
         disk = observations.get('disk_used_pct_max') or {}
         previous = history.get(name)
-        if disk.get('fresh') is not True or not previous: continue
-        value = disk.get('value')
+        sample = fresh_metric(disk, now)
+        if sample is None or not previous: continue
+        value, stamp = sample
         old_value, old_stamp = previous
-        try: stamp = datetime.fromisoformat(str(disk.get('window_end')).replace('Z','+00:00'))
-        except ValueError: continue
+        if (not isinstance(old_value, (int,float)) or isinstance(old_value,bool)
+                or not math.isfinite(old_value) or not isinstance(old_stamp,datetime)
+                or old_stamp.tzinfo is None): continue
         elapsed = (stamp-old_stamp).total_seconds()/3600
         if (isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value)
                 and 0 <= value <= 100 and 0 <= old_value <= 100 and .5 <= elapsed <= 3
@@ -130,6 +194,37 @@ def metric_signals(data, history, now):
                               source='node_metrics', detail=f'{old_value:.1f}% → {value:.1f}% over {elapsed:.1f} hours. '
                               'Maximum filesystem metric: the underlying filesystem may differ between samples; this is not a disk-full forecast.'))
     return items
+
+
+def metric_coverage(data, now):
+    excluded = {name.strip() for name in os.getenv('ATTENTION_EXCLUDED_HOSTS','').split(',') if name.strip()}
+    hosts = [host for host in data.get('instances', [])[:100]
+             if host.get('instance') and host['instance'] not in excluded]
+    required = ('cpu_used_pct', 'memory_used_pct', 'disk_used_pct_max')
+    total = len(hosts) * len(required)
+    fresh = sum(fresh_metric((host.get('metrics') or {}).get(metric), now, cpu=metric=='cpu_used_pct') is not None
+                for host in hosts for metric in required)
+    status = ('unavailable' if not data.get('ok') else 'no_recent_data' if not fresh else
+              'partial' if fresh < total else 'ok')
+    return {'source':'node_metrics', 'status':status, 'limited':bool(data.get('more_available')),
+            'monitored_hosts':len(hosts), 'fresh_primary_metrics':fresh, 'expected_primary_metrics':total}
+
+
+def rule_catalog():
+    return {'version': 2, 'log_window_minutes': 60, 'repeat_window_minutes': 15,
+        'log_rules': [{'kind':kind, 'minimum_records':threshold, 'severity':severity, 'title':title,
+                       'requires':'matching operational logs in a configured feed'}
+                      for kind, pattern, threshold, severity, title in RULES],
+        'metric_rules': [
+            {'metric':'cpu_used_pct','warning':85,'critical':95},
+            {'metric':'memory_used_pct','warning':85,'critical':95},
+            {'metric':'disk_used_pct_max','warning':75,'critical':90}],
+        'metric_freshness_seconds':900,
+        'other_signals':['missing_telemetry','storage_growth','curated_unifi_reports'],
+        'not_inferred':['absence of an expected backup without schedule/run evidence',
+                        'outage or recovery from silence', 'sustained load from one sample',
+                        'hosts absent from the returned inventory'],
+        'note':'Rules are not proof their log feeds are connected. Inspect /v1/attention feeds.'}
 
 
 def disk_history(now):
@@ -179,7 +274,7 @@ def collect(metrics_provider, history_provider=disk_history):
                 trend_status = 'ok' if history else 'no_recent_data'
             except Exception: history = {}; trend_status = 'unavailable'
             return metric_signals(data, history, now), [
-                {'source':'node_metrics','status':'ok' if data.get('ok') and data.get('instances') else 'no_recent_data','limited':bool(data.get('more_available'))},
+                metric_coverage(data, now),
                 {'source':'storage_trends','status':trend_status,'limited':history_limited}]
         except Exception as error:
             emit('attention.feed_failed',request_id=request_id,feed='node_metrics',error_type=type(error).__name__)

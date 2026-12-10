@@ -71,3 +71,68 @@ After restarting `daystrom-api`, confirm the Loki stream and then a fresh backup
 Benson's new `proxmox_backup` Alloy component was observed tailing the existing files from their ends, and a fresh CT 500 backup appeared in Loki. Daystrom therefore defaults `ATTENTION_BACKUP_SELECTOR` to `{job="proxmox_backup"}`; an explicit environment override still takes precedence. No env-file edit is needed unless an old empty/incorrect override exists. This verifies Benson's feed, not collection from every Proxmox node.
 
 CT 500 backup to NFS succeeded using `/var/tmp/vzdump` with a root-owned 0711 parent. Salt's new `common.vzdump` state persists this on Benson only. Use its dry run and inspect free space before enabling it on other hosts. The final archive remains on NFS; staging needs local room for included guest files. No backup schedule changes are required.
+
+
+## Detection expansion (December 10, 2026)
+
+The expanded rules recognize Sable `generation.rejected`, `facts.answer_rejected`,
+`facts.support_failed` and failed final support rewrites; Vesper structured speech
+synthesis, transcription, capture/decoder, playback and model failures; explicit
+watch startup failures; kernel OOM kills; full/read-only storage; repeated database
+connection/capacity errors; and reported service restart loops. Repeated rules
+require three distinct records in fifteen minutes. Optional journal-moment failure
+is informational: it does not mean deterministic daily accounting failed.
+
+Fresh CPU/memory readings warn at 85% and become critical at 95%; maximum disk
+utilization warns at 75% and becomes critical at 90%. These are snapshot signals,
+not sustained-duration alarms. Values, observation age and timezone-aware sample
+stamp must all be valid; stale readings cannot trigger a current threshold card.
+Node metric coverage is partial when monitored hosts lack fresh CPU, memory or
+disk readings. Entirely absent hosts still require an expected inventory.
+
+Successful/interrupted playback (`error: null`), canceled model requests,
+ordinary context-change discards and known prompt/transcript records do not count
+as operational failures. The collector still cannot authenticate arbitrary prose
+inside a mixed log stream: use dedicated operational selectors, not chat or prompt
+files. Specific categories precede generic backend errors. Reports expire; no new
+rule infers recovery from silence or a successful unrelated request.
+
+`GET /v1/attention/rules` uses the existing API token and returns the installed
+rule catalogue, thresholds and evidence limits. It does not query data or expose
+server selectors. On Daystrom:
+
+```sh
+python3 /opt/daystrom/daystrom-ml/scripts/check-attention.py --rules
+python3 /opt/daystrom/daystrom-ml/scripts/check-attention.py --show-items
+```
+
+The latter prints bounded incident summaries without raw logs or credentials.
+`ATTENTION_SYSTEM_SELECTOR` is a new optional operational-log feed for kernel and
+service errors. Its default is empty; rules existing in code do not establish
+system-log collection. Do not guess authentication, disk, temperature, certificates,
+expected backup schedules or sustained baselines from absent data.
+
+### Rollout and known gaps
+
+Verified before rollout: Sable, node metrics, storage trends and UniFi are responding;
+Vesper is not configured, and backup logs have no records in the current hour.
+An empty hourly backup feed does not imply a missed overnight backup.
+
+1. Update the clean Daystrom checkout and restart only `daystrom-api`.
+2. Apply the tested Salt `common.alloy` change only to
+   `a-bot-named-discord.blaklabz.io`, using `test=True` first. It adds a dedicated
+   `vesper.service` journal source on that host, retains existing app overrides,
+   and validates the full Alloy configuration before installation/restart.
+3. Set `ATTENTION_VESPER_SELECTOR='{app="vesper",log_type="application"}'` in the
+   existing private Daystrom environment file once the stream is confirmed.
+   Configure a system selector only after inspecting actual Loki labels.
+4. Restart Daystrom after env changes and inspect `--show-items`. A successful
+   collection with no matching events is coverage, not an all-clear for every
+   service. A `not_configured`, `no_recent_data`, `partial` or `unavailable` source
+   must remain explicit until verified.
+
+This release does not change backup schedules, secrets, database grants, collectors'
+write privileges, devices, or Sable's local nightly timer verification. Schedule-
+backed missed backups and hosts absent from inventory remain separate work requiring
+an authoritative schedule/run/inventory source. Detection tests use isolated fixtures;
+run the live check on the lab host after deploying.

@@ -32,3 +32,17 @@ class SmokeTests(unittest.TestCase):
             with patch('sys.argv',['check','--env-file',str(env)]),patch.object(module,'urlopen') as request,self.assertRaises(SystemExit):
                 module.main()
             request.assert_not_called()
+
+    def test_summary_options_show_catalogue_or_bounded_reports_without_raw_logs(self):
+        module=self.module()
+        with tempfile.TemporaryDirectory() as directory:
+            env=Path(directory)/'api.env';env.write_text('DAYSTROM_API_TOKEN=fixture-secret\n')
+            for flag,payload in [('--rules',{'version':2,'log_rules':[]}),
+                                 ('--show-items',{'status':'ok','items':[{'kind':'speech_failed','detail':'raw-content-never-print'}],'feeds':[]})]:
+                out=io.StringIO()
+                with patch('sys.argv',['check','--env-file',str(env),flag]),patch.object(module,'urlopen',return_value=io.BytesIO(json.dumps(payload).encode())) as req,contextlib.redirect_stdout(out):
+                    module.main()
+                self.assertNotIn('fixture-secret',out.getvalue())
+                self.assertNotIn('raw-content-never-print',out.getvalue())
+                if flag=='--rules':self.assertTrue(req.call_args.args[0].full_url.endswith('/v1/attention/rules'))
+                else:self.assertEqual(json.loads(out.getvalue())['reports'][0]['kind'],'speech_failed')

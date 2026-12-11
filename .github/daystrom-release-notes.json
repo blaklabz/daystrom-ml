@@ -1,6 +1,6 @@
 {
   "updates": [
-    "Daystrom now reads dedicated kernel and service-manager journal streams when Salt forwarding is installed.",
-    "Repeated SSH authentication failure records get an evidence-based warning; attempts are not treated as confirmed compromise."
+    "Daystrom now surfaces structured receipts when Sable or Vesper rejects an unapproved bot contact.",
+    "Rejected contacts are informational evidence, not proof of an intrusion or malicious intent."
   ]
 }

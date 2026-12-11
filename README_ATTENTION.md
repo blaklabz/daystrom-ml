@@ -210,3 +210,11 @@ in this host-log change.
 Roll out the Salt template on one known host with `test=True` first. After applying,
 verify Alloy is active and the Daystrom feed has records. Expand to reviewed hosts
 only after that check. Do not synthesize attack logs to test production alarms.
+
+
+Structured `security.bot_message_rejected` receipts from the Sable/Vesper feeds
+produce informational `unapproved_bot_contact` reports. Raw chat text mentioning
+that event name is not sufficient. Receipts prove a gate reported a rejection,
+not malicious intent. Availability depends on each Discord service's operational
+logs actually reaching the configured application feed; a bot guard being
+deployed does not establish that its telemetry is forwarded.

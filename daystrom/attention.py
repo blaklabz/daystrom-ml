@@ -27,6 +27,7 @@ LOG_FEEDS = {
     'authentication': ('ATTENTION_AUTH_SELECTOR', '{job="host_auth",app="sshd",log_type="authentication"}'),
 }
 RULES = (
+    ('unapproved_bot_contact', r'\bsecurity\.bot_message_rejected\b', 1, 'info', 'Unapproved bot contact rejected'),
     ('ssh_auth_failed', r'^(?:\s*)?(?:Failed (?:password|publickey|keyboard-interactive(?:/pam)?) for |error: maximum authentication attempts exceeded for |pam_unix\(sshd:auth\): authentication failure\b)', 3, 'warning', 'Repeated SSH authentication failures'),
     ('backup_failed', r'backup.*(?:fail|error)|vzdump.*(?:fail|error)', 1, 'critical', 'Backup failure reported'),
     ('missed_job', r'(?:scheduled|nightly|homework|haiku).*?(?:missed|overdue|stalled|stuck)', 1, 'warning', 'Background job needs attention'),
@@ -114,6 +115,8 @@ def log_signals(events, feed, now):
             key = (subject, task)
             recoveries[key] = max(event.timestamp, recoveries.get(key, event.timestamp))
         for kind, pattern, threshold, severity, title in RULES:
+            if kind == 'unapproved_bot_contact' and not (feed in ('sable','vesper') and record.get('event') == 'security.bot_message_rejected'):
+                continue
             # Authentication signatures must come from the dedicated daemon feed,
             # never a bot quoting a security example or an arbitrary app message.
             if kind == 'ssh_auth_failed' and not (feed == 'authentication' and event.app == 'sshd'):
@@ -137,7 +140,8 @@ def log_signals(events, feed, now):
         result.append(item(kind, subject + (' / task '+task if task else ''), title, newest,
                            severity=severity, state=state, count=len(selected), source=feed,
                            detail=f'{len(selected)} matching log records in the bounded sample. '
-                           + ('Explicit success for the same backup task was reported.' if state == 'recovered' else 'Reported evidence; ongoing condition and recovery are not established.')))
+                           + ('The bot identity gate rejected contact. This does not establish malicious intent or successful intrusion.' if kind == 'unapproved_bot_contact' else
+                              'Explicit success for the same backup task was reported.' if state == 'recovered' else 'Reported evidence; ongoing condition and recovery are not established.')))
     return result
 
 
@@ -220,7 +224,7 @@ def metric_coverage(data, now):
 
 
 def rule_catalog():
-    return {'version': 4, 'log_window_minutes': 60, 'repeat_window_minutes': 15,
+    return {'version': 5, 'log_window_minutes': 60, 'repeat_window_minutes': 15,
         'log_rules': [{'kind':kind, 'minimum_records':threshold, 'severity':severity, 'title':title,
                        'requires':'matching operational logs in a configured feed'}
                       for kind, pattern, threshold, severity, title in RULES],

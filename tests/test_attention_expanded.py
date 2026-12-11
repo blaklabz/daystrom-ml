@@ -14,6 +14,16 @@ def repeated(record):
 
 
 class LogDetectors(unittest.TestCase):
+    def test_rejected_bot_contact_is_informational_and_requires_structured_receipt(self):
+        row=event(json.dumps({'event':'security.bot_message_rejected','reason':'unapproved_bot_or_webhook'}))
+        found=log_signals([row],'vesper',NOW)
+        self.assertEqual(found[0]['kind'],'unapproved_bot_contact')
+        self.assertEqual(found[0]['severity'],'info')
+        self.assertEqual(found[0]['state'],'reported')
+        self.assertIn('does not establish malicious intent',found[0]['detail'])
+        self.assertEqual(log_signals([event('security.bot_message_rejected')],'vesper',NOW),[])
+        self.assertEqual(log_signals([row],'system',NOW),[])
+
     def test_ssh_failures_are_daemon_scoped_and_not_a_compromise_verdict(self):
         from dataclasses import replace
         rows=[replace(event('Failed password for invalid user test from 192.0.2.1 port 1234 ssh2',n),

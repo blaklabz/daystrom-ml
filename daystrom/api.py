@@ -130,3 +130,11 @@ def deployment_health():
     from fastapi.responses import JSONResponse
     data = release_health()
     return JSONResponse(data,status_code=200 if data['status']=='ok' else 503)
+
+
+@app.get('/v1/releases/latest', dependencies=[Depends(require_token)])
+def latest_release() -> dict:
+    from daystrom.release_notice import read_notice
+    health=release_health()
+    notice=read_notice(health.get('revision')) if health.get('status')=='ok' else None
+    return {'status':'ok' if notice else 'no_release','release':notice}

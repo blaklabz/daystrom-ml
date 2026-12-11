@@ -45,3 +45,13 @@ No automatic dependency installation or database migrations are performed. Chang
 to the root-owned wrapper/helper installation remain an administrator operation.
 Setting `DAYSTROM_AUTO_DEPLOY=false` disables future push-triggered deployments;
 it does not cancel a rollout already running.
+
+## #blaklabz release notices
+
+Verified healthy deployments publish root-controlled public feature metadata.
+The read-only `/v1/releases/latest` route uses the existing API authentication and
+serves a notice only for the currently running verified revision. Sable polls this
+route and posts the feature notes and Daystrom build in #blaklabz in her own voice.
+Daystrom holds no Discord webhook credentials. Failed rollouts do not announce a
+new build. The root helper on salt-master must be updated once to enable notice
+production; Sable's relay has separate durable duplicate/retry tracking.

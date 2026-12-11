@@ -1,0 +1,6 @@
+{
+  "updates": [
+    "Daystrom now exposes verified release notes so Sable can announce successful updates in #blaklabz.",
+    "Deployment notices identify the running build and keep failed rollouts out of release announcements."
+  ]
+}

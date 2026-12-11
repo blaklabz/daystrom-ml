@@ -23,9 +23,11 @@ LOG_FEEDS = {
     'sable': ('ATTENTION_SABLE_SELECTOR', '{app="sable",log_type=~"api|application"}'),
     'vesper': ('ATTENTION_VESPER_SELECTOR', ''),
     'backups': ('ATTENTION_BACKUP_SELECTOR', '{job="proxmox_backup"}'),
-    'system': ('ATTENTION_SYSTEM_SELECTOR', ''),
+    'system': ('ATTENTION_SYSTEM_SELECTOR', '{job="system_journal",log_type="system"}'),
+    'authentication': ('ATTENTION_AUTH_SELECTOR', '{job="host_auth",app="sshd",log_type="authentication"}'),
 }
 RULES = (
+    ('ssh_auth_failed', r'^(?:\s*)?(?:Failed (?:password|publickey|keyboard-interactive(?:/pam)?) for |error: maximum authentication attempts exceeded for |pam_unix\(sshd:auth\): authentication failure\b)', 3, 'warning', 'Repeated SSH authentication failures'),
     ('backup_failed', r'backup.*(?:fail|error)|vzdump.*(?:fail|error)', 1, 'critical', 'Backup failure reported'),
     ('missed_job', r'(?:scheduled|nightly|homework|haiku).*?(?:missed|overdue|stalled|stuck)', 1, 'warning', 'Background job needs attention'),
     ('out_of_memory', r'\boom-kill(?:er)?\b|\bout of memory: killed process\b|\bmemory cgroup out of memory\b', 1, 'critical', 'Out-of-memory process kill reported'),
@@ -112,6 +114,10 @@ def log_signals(events, feed, now):
             key = (subject, task)
             recoveries[key] = max(event.timestamp, recoveries.get(key, event.timestamp))
         for kind, pattern, threshold, severity, title in RULES:
+            # Authentication signatures must come from the dedicated daemon feed,
+            # never a bot quoting a security example or an arbitrary app message.
+            if kind == 'ssh_auth_failed' and not (feed == 'authentication' and event.app == 'sshd'):
+                continue
             if re.search(pattern, searchable, re.I):
                 # Without task IDs backup errors stay reports, never inferred recovery.
                 key = (kind, subject, task if kind == 'backup_failed' else '')
@@ -214,7 +220,7 @@ def metric_coverage(data, now):
 
 
 def rule_catalog():
-    return {'version': 3, 'log_window_minutes': 60, 'repeat_window_minutes': 15,
+    return {'version': 4, 'log_window_minutes': 60, 'repeat_window_minutes': 15,
         'log_rules': [{'kind':kind, 'minimum_records':threshold, 'severity':severity, 'title':title,
                        'requires':'matching operational logs in a configured feed'}
                       for kind, pattern, threshold, severity, title in RULES],
@@ -229,7 +235,7 @@ def rule_catalog():
         'not_inferred':['absence of an expected backup without schedule/run evidence',
                         'outage or recovery from silence', 'sustained load from one sample',
                         'hosts absent from the returned inventory'],
-        'note':'Rules are not proof their log feeds are connected. Inspect /v1/attention feeds.'}
+        'note':'Rules are not proof their log feeds are connected. Inspect /v1/attention feeds. Authentication failures are attempts, not proof of compromise or an external/AI origin.'}
 
 
 def disk_history(now):

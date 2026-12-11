@@ -1,6 +1,6 @@
 {
   "updates": [
-    "Daystrom now exposes verified release notes so Sable can announce successful updates in #blaklabz.",
-    "Deployment notices identify the running build and keep failed rollouts out of release announcements."
+    "Daystrom now reads dedicated kernel and service-manager journal streams when Salt forwarding is installed.",
+    "Repeated SSH authentication failure records get an evidence-based warning; attempts are not treated as confirmed compromise."
   ]
 }

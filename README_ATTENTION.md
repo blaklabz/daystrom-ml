@@ -107,9 +107,11 @@ python3 /opt/daystrom/daystrom-ml/scripts/check-attention.py --show-items
 ```
 
 The latter prints bounded incident summaries without raw logs or credentials.
-`ATTENTION_SYSTEM_SELECTOR` is a new optional operational-log feed for kernel and
-service errors. Its default is empty; rules existing in code do not establish
-system-log collection. Do not guess authentication, disk, temperature, certificates,
+`ATTENTION_SYSTEM_SELECTOR` defaults to `{job="system_journal",log_type="system"}`
+for the Salt-managed kernel/PID 1 feed. `ATTENTION_AUTH_SELECTOR` defaults to
+`{job="host_auth",app="sshd",log_type="authentication"}` for SSH daemon records.
+An empty explicit override disables either feed. Rules and default selectors do
+not establish collection; verify actual records after applying Salt. Do not guess authentication, disk, temperature, certificates,
 expected backup schedules or sustained baselines from absent data.
 
 ### Rollout and known gaps
@@ -183,3 +185,28 @@ No migrations or dependency installation happen automatically. The workflow's
 production job remains disabled until `DAYSTROM_AUTO_DEPLOY=true` is configured
 and a runner with label `daystrom-deployer` is installed. Existing manual
 pull/restart remains available during bootstrap.
+
+
+### Host system and authentication feeds
+
+The Salt `common.alloy` update adds separate, one-hour journal readers for kernel
+transport, PID 1 service-manager records, and `sshd` / `sshd-session` identifiers.
+It preserves a manager record's `UNIT` as the `unit` label when present. It does
+not ingest all application journals or change existing file/app stream positions.
+The Loki feed is capped at 501 queried / 500 processed records per source per hour;
+`limited=true` means coverage is truncated, not that all incidents were examined.
+An empty feed remains `no_recent_data`, not an assurance that the host is safe.
+
+Three matching SSH authentication-failure **records** in the latest 15 minutes
+produce a warning, grouped per host/service. Duplicate records do not count again.
+Several daemon records can describe one attempt; counts are not unique attackers
+or unique login attempts. Accepted logins and ordinary disconnects do not trigger
+this rule. The rule only runs on the dedicated authentication feed with `app=sshd`,
+not on bot messages quoting examples. It establishes neither successful intrusion,
+external origin, nor AI involvement. UniFi threat/block reports remain a separate
+network evidence source. There is no neuralese detector or prompt-injection blocker
+in this host-log change.
+
+Roll out the Salt template on one known host with `test=True` first. After applying,
+verify Alloy is active and the Daystrom feed has records. Expand to reviewed hosts
+only after that check. Do not synthesize attack logs to test production alarms.

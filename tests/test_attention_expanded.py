@@ -14,6 +14,33 @@ def repeated(record):
 
 
 class LogDetectors(unittest.TestCase):
+    def test_ssh_failures_are_daemon_scoped_and_not_a_compromise_verdict(self):
+        from dataclasses import replace
+        rows=[replace(event('Failed password for invalid user test from 192.0.2.1 port 1234 ssh2',n),
+                      app='sshd',labels={'job':'host_auth','log_type':'authentication'}) for n in (1,2,3)]
+        self.assertEqual(log_signals(rows[:2],'authentication',NOW),[])
+        found=log_signals(rows,'authentication',NOW)
+        self.assertEqual([r['kind'] for r in found],['ssh_auth_failed'])
+        self.assertEqual(found[0]['state'],'reported')
+        self.assertEqual(found[0]['count'],3)
+        self.assertEqual(log_signals(rows,'vesper',NOW),[])
+        self.assertEqual(log_signals([replace(r,app='vesper') for r in rows],'authentication',NOW),[])
+        self.assertEqual(log_signals([rows[0]]*3,'authentication',NOW),[])
+        self.assertEqual(log_signals([replace(r,timestamp=NOW-timedelta(minutes=20)) for r in rows],'authentication',NOW),[])
+        for text in ('Accepted publickey for user from 192.0.2.1 port 1234 ssh2',
+                     'Example: Failed password for invalid user test',
+                     'Connection closed by authenticating user test'):
+            self.assertEqual(log_signals([replace(r,message=text) for r in rows],'authentication',NOW),[])
+
+    def test_manager_unit_and_kernel_evidence_retain_host_identity(self):
+        from daystrom.telemetry import TelemetryEvent
+        stamp=str(int((NOW-timedelta(minutes=1)).timestamp()*1e9))
+        row=TelemetryEvent.from_loki({'host':'fixture','app':'systemd','unit':'worker.service',
+            'job':'system_journal','log_type':'system'},stamp,'worker.service: Start request repeated too quickly.')
+        found=log_signals([row],'system',NOW)
+        self.assertEqual(found[0]['context'],'fixture / worker.service')
+        self.assertEqual(found[0]['kind'],'service_restart_loop')
+
     def test_actual_sable_and_vesper_events_get_specific_categories(self):
         cases=[('generation.rejected reason=incomplete_generation','generation_failed'),
                ('facts.answer_rejected reason=missing_source_link','answer_unsupported'),

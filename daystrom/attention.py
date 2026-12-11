@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from daystrom.unifi import emit
+from daystrom.presence import host_presence, DELETE_AFTER_DAYS, OFF_AFTER_SECONDS
 
 LIMIT = 500
 MAX_ITEMS = 40
@@ -159,11 +160,8 @@ def metric_signals(data, history, now):
         name = str(host.get('instance') or '')
         if not name or name in excluded: continue
         observations = host.get('metrics') or {}
-        ages = [m.get('age_seconds') for m in observations.values() if isinstance(m, dict)]
-        valid_ages = [age for age in ages if isinstance(age, (int,float)) and not isinstance(age,bool) and math.isfinite(age) and age >= 0]
-        if valid_ages and min(valid_ages) > 1800:
-            items.append(item('missing_telemetry', name, 'Node telemetry is overdue', now, source='node_metrics',
-                              detail=f'Newest returned metric is {int(min(valid_ages)/60)} minutes old. This does not establish an outage. Retired nodes must be excluded explicitly.'))
+        if host_presence(host, now)['state'] in ('assumed_off','assumed_deleted'):
+            continue
         for metric, warning, critical, title in (
                 ('cpu_used_pct', 85, 95, 'CPU utilization'),
                 ('memory_used_pct', 85, 95, 'Memory utilization'),
@@ -200,6 +198,10 @@ def metric_coverage(data, now):
     excluded = {name.strip() for name in os.getenv('ATTENTION_EXCLUDED_HOSTS','').split(',') if name.strip()}
     hosts = [host for host in data.get('instances', [])[:100]
              if host.get('instance') and host['instance'] not in excluded]
+    states = [host_presence(host, now)['state'] for host in hosts]
+    off = states.count('assumed_off')
+    deleted = states.count('assumed_deleted')
+    hosts = [host for host in hosts if host_presence(host, now)['state'] not in ('assumed_off','assumed_deleted')]
     required = ('cpu_used_pct', 'memory_used_pct', 'disk_used_pct_max')
     total = len(hosts) * len(required)
     fresh = sum(fresh_metric((host.get('metrics') or {}).get(metric), now, cpu=metric=='cpu_used_pct') is not None
@@ -207,11 +209,12 @@ def metric_coverage(data, now):
     status = ('unavailable' if not data.get('ok') else 'no_recent_data' if not fresh else
               'partial' if fresh < total else 'ok')
     return {'source':'node_metrics', 'status':status, 'limited':bool(data.get('more_available')),
-            'monitored_hosts':len(hosts), 'fresh_primary_metrics':fresh, 'expected_primary_metrics':total}
+            'monitored_hosts':len(hosts), 'assumed_off_hosts':off, 'assumed_deleted_hosts':deleted,
+            'fresh_primary_metrics':fresh, 'expected_primary_metrics':total}
 
 
 def rule_catalog():
-    return {'version': 2, 'log_window_minutes': 60, 'repeat_window_minutes': 15,
+    return {'version': 3, 'log_window_minutes': 60, 'repeat_window_minutes': 15,
         'log_rules': [{'kind':kind, 'minimum_records':threshold, 'severity':severity, 'title':title,
                        'requires':'matching operational logs in a configured feed'}
                       for kind, pattern, threshold, severity, title in RULES],
@@ -220,7 +223,9 @@ def rule_catalog():
             {'metric':'memory_used_pct','warning':85,'critical':95},
             {'metric':'disk_used_pct_max','warning':75,'critical':90}],
         'metric_freshness_seconds':900,
-        'other_signals':['missing_telemetry','storage_growth','curated_unifi_reports'],
+        'host_presence_policy':{'off_after_seconds':OFF_AFTER_SECONDS,'assumed_deleted_after_days':DELETE_AFTER_DAYS,
+                                'reversible':True,'deletes_historical_observations':False},
+        'other_signals':['storage_growth','curated_unifi_reports'],
         'not_inferred':['absence of an expected backup without schedule/run evidence',
                         'outage or recovery from silence', 'sustained load from one sample',
                         'hosts absent from the returned inventory'],

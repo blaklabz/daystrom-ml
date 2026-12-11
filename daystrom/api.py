@@ -1,12 +1,13 @@
 """Authenticated, read-only API for curated Daystrom node observations."""
 import os
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from sqlalchemy import func, select
 
 from daystrom.db import get_session_factory
+from daystrom.presence import host_presence, DELETE_AFTER_DAYS, OFF_AFTER_SECONDS
 from daystrom.models import NodeMetricObservation
 
 METRICS = frozenset({
@@ -29,7 +30,7 @@ def require_token(authorization: str | None = Header(default=None)) -> None:
 
 
 @app.get('/v1/instances', dependencies=[Depends(require_token)])
-def list_instances(limit: int = Query(default=50, ge=1, le=MAX_INSTANCES)) -> dict:
+def list_instances(limit: int = Query(default=50, ge=1, le=MAX_INSTANCES), include_deleted: bool = False) -> dict:
     """Return latest known observation for each curated metric on each listed instance.
 
     The limit applies to distinct instances; more_available is true when truncated.
@@ -39,13 +40,15 @@ def list_instances(limit: int = Query(default=50, ge=1, le=MAX_INSTANCES)) -> di
     Session = get_session_factory()
     with Session() as session:
         # Select one additional instance to reliably signal truncation.
-        names = session.scalars(
-            select(NodeMetricObservation.instance)
+        inventory_query = (select(NodeMetricObservation.instance)
             .where(NodeMetricObservation.metric_name.in_(METRICS))
-            .distinct()
-            .order_by(NodeMetricObservation.instance)
-            .limit(limit + 1)
-        ).all()
+            .group_by(NodeMetricObservation.instance))
+        if not include_deleted:
+            # Filter archived names before LIMIT: old names must not crowd out
+            # active/off hosts or prevent returning hosts from reappearing.
+            inventory_query = inventory_query.having(
+                func.max(NodeMetricObservation.window_end) > now-timedelta(days=DELETE_AFTER_DAYS))
+        names = session.scalars(inventory_query.order_by(NodeMetricObservation.instance).limit(limit+1)).all()
         more_available = len(names) > limit
         names = names[:limit]
         rows = []
@@ -79,6 +82,8 @@ def list_instances(limit: int = Query(default=50, ge=1, le=MAX_INSTANCES)) -> di
                 'age_seconds': age,
                 'fresh': age <= FRESH_SECONDS,
             }
+    for host in instances.values():
+        host['presence'] = host_presence(host, now)
     return {
         'ok': True,
         'generated_at': now.isoformat(),
@@ -87,7 +92,9 @@ def list_instances(limit: int = Query(default=50, ge=1, le=MAX_INSTANCES)) -> di
         'more_available': more_available,
         'instance_count': len(instances),
         'instances': list(instances.values()),
-        'note': 'Freshness describes observation age, not host health. Missing data is not zero or proof of outage.',
+        'presence_policy': {'off_after_seconds':OFF_AFTER_SECONDS,'assumed_deleted_after_days':DELETE_AFTER_DAYS,
+                            'include_deleted':include_deleted,'historical_observations_deleted':False},
+        'note': 'After 15 minutes unseen, hosts are assumed off; after 30 days unseen they are assumed deleted and hidden by default. Fresh observations automatically restore them. These are inventory assumptions, not verified power/deletion states; historical metrics are retained.',
     }
 
 

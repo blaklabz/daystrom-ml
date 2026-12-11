@@ -5,7 +5,7 @@
 ## Signals
 
 - UniFi: existing curated offline/failover/loss/latency/power/threat rules and Wi-Fi disconnect patterns, plus explicit security blocks and link-change reports. Blocks are informational; reports are not evidence of compromise or current outage.
-- Node telemetry: newest returned metric older than 30 minutes. Set `ATTENTION_EXCLUDED_HOSTS` to a comma-separated list of retired node identifiers so intentionally retired nodes do not nag.
+- Node presence: after 15 minutes without observations, assume off and suppress missing-host alerts; after 30 days unseen, assume deleted and omit from default inventory. Fresh observations restore the host automatically. `ATTENTION_EXCLUDED_HOSTS` remains an explicit permanent manual override, not the normal policy for periodic servers.
 - Storage growth: fresh maximum-disk-utilization reading up at least 10 percentage points and at least 10 points/hour, compared with a 30-minute to two-hour-old sample. Maximum filesystem identity can change, so this is a review signal, not a capacity forecast.
 - Logs: backup failure (one record), explicit missed/overdue/stalled nightly-job reports (one), stale Ghostframe/frame/commentary reports (one); three distinct records in 15 minutes for homework validation/flagging, audio/transcription, Discord reconnects, lookup failures or generic backend errors.
 - Backup recovery: only a later explicit success with the same host/service, guest (if logged) and `task_id`/`upid`. Without correlation it remains `reported`, never presumed recovered.
@@ -136,3 +136,32 @@ write privileges, devices, or Sable's local nightly timer verification. Schedule
 backed missed backups and hosts absent from inventory remain separate work requiring
 an authoritative schedule/run/inventory source. Detection tests use isolated fixtures;
 run the live check on the lab host after deploying.
+
+
+## Periodic-host lifecycle
+
+The last observed metric **window end**, not the collector/backfill insertion time,
+defines last seen. Reporting hosts have a reading within the existing 900-second
+freshness grace period. After that they are `assumed_off`; at 30 full days unseen
+they become `assumed_deleted` and disappear from the default `/v1/instances`
+inventory. `include_deleted=true` allows read-only inspection of archived entries
+while their historical observations remain in retention. Archiving is applied to
+the grouped latest timestamp before pagination so old names cannot crowd out
+returning hosts. No observations, machines, or database rows are deleted by this
+policy. Normal metric history retention remains unchanged.
+
+An observation for the same instance name restores `reporting` automatically,
+even after soft archival. Invalid or entirely unknown timestamps remain `unknown`,
+not invented offline/deleted states. A future clock-skewed sample cannot establish
+last seen. Presence is an assumption, not a ping, power check, or hypervisor deletion
+confirmation. Failure to retrieve metrics still reports unavailable source coverage.
+
+Assumed inactive hosts do not generate threshold/trend or missing-telemetry cards
+and are excluded from the expected active CPU/memory/disk count. A returning host
+with a missing metric is still partial coverage. If every known host is off, the
+source has no recent active readings rather than declaring the lab healthy.
+
+If earlier rollout instructions added periodic servers to
+`ATTENTION_EXCLUDED_HOSTS`, remove those names: that explicit manual override would
+otherwise keep suppressing their alerts after they return. No per-host exclusion
+is needed for servers that are normally turned off between sessions.

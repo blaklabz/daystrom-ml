@@ -49,7 +49,7 @@ class AttentionTests(unittest.TestCase):
         self.assertEqual({r['kind'] for r in result},{'high_disk_used_pct_max','storage_growth'})
         host['metrics']['disk_used_pct_max'].update(fresh=False,age_seconds=1900)
         result=metric_signals({'instances':[host]},{'fixture':(60,NOW-timedelta(hours=1))},NOW)
-        self.assertEqual([r['kind'] for r in result],['missing_telemetry'])
+        self.assertEqual(result,[])
         with patch.dict(os.environ,{'ATTENTION_EXCLUDED_HOSTS':'fixture'}):
             self.assertEqual(metric_signals({'instances':[host]}, {}, NOW),[])
 

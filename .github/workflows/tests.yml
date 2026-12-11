@@ -3,6 +3,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the tested main revision through Salt
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -23,3 +29,21 @@ jobs:
       - run: python -m unittest discover -s tests
         env:
           PYTHONDONTWRITEBYTECODE: '1'
+
+  deploy:
+    needs: [tests]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.deploy == true) ||
+       (github.event_name == 'push' && vars.DAYSTROM_AUTO_DEPLOY == 'true'))
+    runs-on: [self-hosted, linux, daystrom-deployer]
+    environment: daystrom-production
+    timeout-minutes: 65
+    concurrency:
+      group: daystrom-production
+      cancel-in-progress: false
+    steps:
+      - name: Deploy only this tested Daystrom revision
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
+        run: sudo -n /usr/local/sbin/daystrom-ci-deploy "$DEPLOY_SHA"

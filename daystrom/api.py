@@ -118,3 +118,15 @@ def attention_rules() -> dict:
     """Describe detector requirements without exposing selectors or reading any feeds."""
     from daystrom.attention import rule_catalog
     return rule_catalog()
+
+
+# Capture identity during startup, not on a later health request after a checkout
+# has changed. The rollout helper separately exercises authenticated database reads.
+from daystrom.runtime_health import snapshot as release_health
+
+
+@app.get('/healthz', dependencies=[Depends(require_token)])
+def deployment_health():
+    from fastapi.responses import JSONResponse
+    data = release_health()
+    return JSONResponse(data,status_code=200 if data['status']=='ok' else 503)

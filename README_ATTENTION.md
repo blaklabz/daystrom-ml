@@ -165,3 +165,21 @@ If earlier rollout instructions added periodic servers to
 `ATTENTION_EXCLUDED_HOSTS`, remove those names: that explicit manual override would
 otherwise keep suppressing their alerts after they return. No per-host exclusion
 is needed for servers that are normally turned off between sessions.
+
+## Commit-pinned deployment
+
+The authenticated `/healthz` endpoint reports the process's startup Git revision,
+tracked-dirty flag, start time and PID. It does not reread Git when an old process
+is queried after the checkout changes. It reports not-ready if revision identity
+cannot be established. This endpoint is for deployment verification, not a claim
+that every monitored host is healthy. The deployer separately checks a real
+read-only database request at `/v1/instances?limit=1`.
+
+The Salt repository now provides `daystrom.deploy` and a dedicated CI wrapper,
+pinned to `daystrom.blaklabz.io`. Its `daystrom/README.md` contains first-rollout and
+runner setup instructions. It runs tests as the unprivileged API account, waits
+for collectors, verifies the exact running revision, and preserves timer state.
+No migrations or dependency installation happen automatically. The workflow's
+production job remains disabled until `DAYSTROM_AUTO_DEPLOY=true` is configured
+and a runner with label `daystrom-deployer` is installed. Existing manual
+pull/restart remains available during bootstrap.

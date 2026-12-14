@@ -24,6 +24,26 @@ class LogDetectors(unittest.TestCase):
         self.assertEqual(log_signals([event('security.bot_message_rejected')],'vesper',NOW),[])
         self.assertEqual(log_signals([row],'system',NOW),[])
 
+    def test_expected_valheim_rejection_is_exactly_scoped(self):
+        from dataclasses import replace
+        record = {'event':'security.bot_message_rejected',
+                  'reason':'unapproved_bot_or_webhook',
+                  'author_id':'1442597516318343168', 'channel_id':'680386796303024135'}
+        row = replace(event(json.dumps(record)), host='a-bot-named-discord', app='vesper')
+        self.assertEqual(log_signals([row], 'vesper', NOW), [])
+        self.assertEqual(log_signals([replace(row, host='a-bot-named-discord.blaklabz.io')], 'vesper', NOW), [])
+        for field, value in (('author_id','1565331362104479824'),
+                             ('channel_id','1232029053452812329'),
+                             ('reason','different_reason'), ('author_id',None)):
+            changed = replace(row, message=json.dumps({**record, field:value}))
+            self.assertEqual(log_signals([changed], 'vesper', NOW)[0]['kind'], 'unapproved_bot_contact')
+        for changed, feed in ((replace(row,host='other-host'),'vesper'),
+                              (replace(row,app='other-app'),'vesper'), (row,'sable')):
+            self.assertEqual(log_signals([changed], feed, NOW)[0]['kind'], 'unapproved_bot_contact')
+        # Expected traffic must not hide another sender in the same bounded sample.
+        unknown = replace(row, message=json.dumps({**record,'author_id':'unknown'}))
+        self.assertEqual(log_signals([row,unknown], 'vesper', NOW)[0]['count'], 1)
+
     def test_ssh_failures_are_daemon_scoped_and_not_a_compromise_verdict(self):
         from dataclasses import replace
         rows=[replace(event('Failed password for invalid user test from 192.0.2.1 port 1234 ssh2',n),

@@ -26,6 +26,13 @@ LOG_FEEDS = {
     'system': ('ATTENTION_SYSTEM_SELECTOR', '{job="system_journal",log_type="system"}'),
     'authentication': ('ATTENTION_AUTH_SELECTOR', '{job="host_auth",app="sshd",log_type="authentication"}'),
 }
+# Operator-confirmed Valheim traffic: suppress only this rejection receipt.
+# This does not authorize the sender in either bot or remove its original logs.
+EXPECTED_BOT_REJECTIONS = frozenset(
+    ('vesper', host, 'vesper', '1442597516318343168', '680386796303024135')
+    for host in ('a-bot-named-discord', 'a-bot-named-discord.blaklabz.io')
+)
+
 RULES = (
     ('unapproved_bot_contact', r'\bsecurity\.bot_message_rejected\b', 1, 'info', 'Unapproved bot contact rejected'),
     ('ssh_auth_failed', r'^(?:\s*)?(?:Failed (?:password|publickey|keyboard-interactive(?:/pam)?) for |error: maximum authentication attempts exceeded for |pam_unix\(sshd:auth\): authentication failure\b)', 3, 'warning', 'Repeated SSH authentication failures'),
@@ -116,6 +123,11 @@ def log_signals(events, feed, now):
             recoveries[key] = max(event.timestamp, recoveries.get(key, event.timestamp))
         for kind, pattern, threshold, severity, title in RULES:
             if kind == 'unapproved_bot_contact' and not (feed in ('sable','vesper') and record.get('event') == 'security.bot_message_rejected'):
+                continue
+            if (kind == 'unapproved_bot_contact'
+                    and record.get('reason') == 'unapproved_bot_or_webhook'
+                    and (feed, event.host, event.app, record.get('author_id'), record.get('channel_id'))
+                    in EXPECTED_BOT_REJECTIONS):
                 continue
             # Authentication signatures must come from the dedicated daemon feed,
             # never a bot quoting a security example or an arbitrary app message.

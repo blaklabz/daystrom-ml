@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from daystrom.db import get_session_factory
 from daystrom.presence import host_presence, DELETE_AFTER_DAYS, OFF_AFTER_SECONDS
 from daystrom.models import NodeMetricObservation
+from daystrom.evidence_time import assess_timestamp, timestamp_contract, FRESH_SECONDS
 
 METRICS = frozenset({
     'cpu_used_pct', 'memory_used_pct', 'memory_available_bytes',
@@ -16,7 +17,6 @@ METRICS = frozenset({
     'network_transmit_bytes_per_second',
 })
 MAX_INSTANCES = 100
-FRESH_SECONDS = 900
 app = FastAPI(title='Daystrom Read-Only API', docs_url=None, redoc_url=None, openapi_url=None)
 
 
@@ -74,13 +74,12 @@ def list_instances(limit: int = Query(default=50, ge=1, le=MAX_INSTANCES), inclu
             ).all()
         instances = {name: {'instance': name, 'metrics': {}} for name in names}
         for row in rows:
-            age = max(0, int((now - row.window_end).total_seconds()))
+            evidence = assess_timestamp(row.window_end, now)
             instances[row.instance]['metrics'][row.metric_name] = {
                 'value': row.value,
-                'window_end': row.window_end.isoformat(),
+                'window_end': row.window_end.isoformat() if hasattr(row.window_end, 'isoformat') else row.window_end,
                 'collected_at': row.collected_at.isoformat(),
-                'age_seconds': age,
-                'fresh': age <= FRESH_SECONDS,
+                **evidence.fields(),
             }
     for host in instances.values():
         host['presence'] = host_presence(host, now)
@@ -88,6 +87,7 @@ def list_instances(limit: int = Query(default=50, ge=1, le=MAX_INSTANCES), inclu
         'ok': True,
         'generated_at': now.isoformat(),
         'freshness_threshold_seconds': FRESH_SECONDS,
+        'timestamp_contract':timestamp_contract(),
         'limit': limit,
         'more_available': more_available,
         'instance_count': len(instances),

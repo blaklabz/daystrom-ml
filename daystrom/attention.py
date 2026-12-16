@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from daystrom.unifi import emit
+from daystrom.backup_evidence import backup_evidence
+from daystrom.evidence_time import assess_timestamp, timestamp_contract
 from daystrom.presence import host_presence, DELETE_AFTER_DAYS, OFF_AFTER_SECONDS
 
 LIMIT = 500
@@ -36,7 +38,7 @@ EXPECTED_BOT_REJECTIONS = frozenset(
 RULES = (
     ('unapproved_bot_contact', r'\bsecurity\.bot_message_rejected\b', 1, 'info', 'Unapproved bot contact rejected'),
     ('ssh_auth_failed', r'^(?:\s*)?(?:Failed (?:password|publickey|keyboard-interactive(?:/pam)?) for |error: maximum authentication attempts exceeded for |pam_unix\(sshd:auth\): authentication failure\b)', 3, 'warning', 'Repeated SSH authentication failures'),
-    ('backup_failed', r'backup.*(?:fail|error)|vzdump.*(?:fail|error)', 1, 'critical', 'Backup failure reported'),
+    ('backup_failed', r'\b(?:backup|vzdump)\b', 1, 'critical', 'Backup failure reported'),
     ('missed_job', r'(?:scheduled|nightly|homework|haiku).*?(?:missed|overdue|stalled|stuck)', 1, 'warning', 'Background job needs attention'),
     ('out_of_memory', r'\boom-kill(?:er)?\b|\bout of memory: killed process\b|\bmemory cgroup out of memory\b', 1, 'critical', 'Out-of-memory process kill reported'),
     ('storage_full', r'\bno space left on device\b|\bread-only file system\b|\bdisk quota exceeded\b', 1, 'critical', 'Storage write failure reported'),
@@ -53,7 +55,6 @@ RULES = (
     ('lookup_failed', r'LOOKUP_(?:FAILED|TIMEOUT|NOT_CONFIGURED|CONFIG_ERROR)|ghostwebz.*(?:failed|unavailable|status=busy|status=unavailable)|lookup.*(?:failed|timeout)', 3, 'warning', 'Repeated web lookup failures'),
     ('backend_failed', r'backend.*(?:error|fail)|HTTP[^\n]*\b50[0-9]\b|\|\s*ERROR\s*\||Bot error:|"level"\s*:\s*"error"', 3, 'warning', 'Repeated application errors'),
 )
-RECOVERY = re.compile(r'backup.*(?:completed successfully|finished successfully)|vzdump.*finished.*success', re.I)
 
 
 def iso(value):
@@ -118,7 +119,8 @@ def log_signals(events, feed, now):
         filename_target = re.search(r'(?:lxc|qemu)-(\d+)\.log$', str(event.labels.get('filename') or ''))
         target = str(record.get('vmid') or (target_match.group(1) if target_match else '') or (filename_target.group(1) if filename_target else ''))
         subject = host + ' / ' + service + (' / guest '+target if target else '')
-        if task and RECOVERY.search(searchable):
+        backup = backup_evidence(searchable.strip(), record)
+        if task and backup.state == 'success':
             key = (subject, task)
             recoveries[key] = max(event.timestamp, recoveries.get(key, event.timestamp))
         for kind, pattern, threshold, severity, title in RULES:
@@ -133,7 +135,9 @@ def log_signals(events, feed, now):
             # never a bot quoting a security example or an arbitrary app message.
             if kind == 'ssh_auth_failed' and not (feed == 'authentication' and event.app == 'sshd'):
                 continue
-            if re.search(pattern, searchable, re.I):
+            if kind == 'backup_failed' and backup.state != 'failure':
+                continue
+            if (kind == 'backup_failed' and backup.state == 'failure') or re.search(pattern, searchable, re.I):
                 # Without task IDs backup errors stay reports, never inferred recovery.
                 key = (kind, subject, task if kind == 'backup_failed' else '')
                 groups[key].append((event.timestamp, severity, title, threshold))
@@ -166,13 +170,10 @@ def fresh_metric(reading, now, *, cpu=False):
         return None
     if value < 0 or (not cpu and value > 100) or not 0 <= age <= 900:
         return None
-    try:
-        stamp = datetime.fromisoformat(str(reading.get('window_end')).replace('Z','+00:00'))
-    except ValueError:
+    evidence = assess_timestamp(reading.get('window_end'), now)
+    if not evidence.fresh:
         return None
-    if stamp.tzinfo is None or not -30 <= (now-stamp).total_seconds() <= 900:
-        return None
-    return value, stamp
+    return value, evidence.stamp
 
 
 def metric_signals(data, history, now):
@@ -236,7 +237,7 @@ def metric_coverage(data, now):
 
 
 def rule_catalog():
-    return {'version': 5, 'log_window_minutes': 60, 'repeat_window_minutes': 15,
+    return {'version': 6, 'timestamp_contract':timestamp_contract(), 'log_window_minutes': 60, 'repeat_window_minutes': 15,
         'log_rules': [{'kind':kind, 'minimum_records':threshold, 'severity':severity, 'title':title,
                        'requires':'matching operational logs in a configured feed'}
                       for kind, pattern, threshold, severity, title in RULES],
@@ -329,7 +330,9 @@ def collect(metrics_provider, history_provider=disk_history):
     connected = any(feed['status'] == 'ok' for feed in feeds)
     result = {'status':'ok' if connected else 'unavailable', 'items':items[:MAX_ITEMS], 'feeds':feeds,
               'partial':partial,'limited':len(items)>MAX_ITEMS or any(feed.get('limited') for feed in feeds),
-              'generated_at':iso(now),'window_minutes':60,'request_id':request_id}
+              'generated_at':iso(now),'window_minutes':60,'request_id':request_id,
+              'presentation':{'items_considered':len(items),'items_returned':min(len(items),MAX_ITEMS),
+                              'items_omitted':max(0,len(items)-MAX_ITEMS)}}
     emit('attention.completed',request_id=request_id,duration_ms=round((time.monotonic()-started)*1000,2),
          items=len(result['items']),partial=partial,feeds=feeds)
     return result

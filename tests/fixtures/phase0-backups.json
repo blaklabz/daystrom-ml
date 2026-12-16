@@ -1,0 +1,223 @@
+[
+  {
+    "state": "failure",
+    "text": "backup failed",
+    "record": {}
+  },
+  {
+    "state": "failure",
+    "text": "vzdump task failed",
+    "record": {}
+  },
+  {
+    "state": "failure",
+    "text": "ERROR: Backup of VM 500 failed - tar failed: exit code 2",
+    "record": {}
+  },
+  {
+    "state": "failure",
+    "text": "backup error: permission denied",
+    "record": {}
+  },
+  {
+    "state": "failure",
+    "text": "backup error",
+    "record": {}
+  },
+  {
+    "state": "failure",
+    "text": "backup completed with 2 errors",
+    "record": {}
+  },
+  {
+    "state": "failure",
+    "text": "backup errors=12",
+    "record": {}
+  },
+  {
+    "state": "failure",
+    "text": "backup failed despite errors=0",
+    "record": {}
+  },
+  {
+    "state": "failure",
+    "text": "backup did not finish successfully",
+    "record": {}
+  },
+  {
+    "state": "failure",
+    "text": "backup completed successfully but archive verification failed",
+    "record": {}
+  },
+  {
+    "state": "failure",
+    "text": "backup finished",
+    "record": {
+      "status": "failed",
+      "errors": 0
+    }
+  },
+  {
+    "state": "failure",
+    "text": "backup finished",
+    "record": {
+      "exit_code": -9
+    }
+  },
+  {
+    "state": "failure",
+    "text": "backup.failed",
+    "record": {
+      "event": "backup.failed"
+    }
+  },
+  {
+    "state": "success",
+    "text": "backup completed successfully; errors=0",
+    "record": {}
+  },
+  {
+    "state": "success",
+    "text": "backup completed successfully; errors: 0",
+    "record": {}
+  },
+  {
+    "state": "success",
+    "text": "backup finished successfully with no errors",
+    "record": {}
+  },
+  {
+    "state": "success",
+    "text": "vzdump finished successfully errors=00",
+    "record": {}
+  },
+  {
+    "state": "success",
+    "text": "backup completed successfully; 0 errors",
+    "record": {}
+  },
+  {
+    "state": "success",
+    "text": "backup completed successfully; no backup failures",
+    "record": {}
+  },
+  {
+    "state": "success",
+    "text": "backup.finished",
+    "record": {
+      "status": "OK",
+      "errors": 0
+    }
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup errors=0",
+    "record": {}
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup has no errors",
+    "record": {}
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup status unknown",
+    "record": {}
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup may fail if storage fills",
+    "record": {}
+  },
+  {
+    "state": "ambiguous",
+    "text": "example: backup failed",
+    "record": {}
+  },
+  {
+    "state": "ambiguous",
+    "text": "\"backup failed\"",
+    "record": {}
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup error count unknown",
+    "record": {}
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup errors=-1",
+    "record": {}
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup errors=unknown",
+    "record": {}
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup failure not confirmed",
+    "record": {}
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup completed successfully? unconfirmed",
+    "record": {}
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup started",
+    "record": {}
+  },
+  {
+    "state": "unrelated",
+    "text": "application error: permission denied",
+    "record": {}
+  },
+  {
+    "state": "failure",
+    "text": "backup failed: could not open archive",
+    "record": {}
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup may have failed",
+    "record": {}
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup.started",
+    "record": {
+      "status": "OK"
+    }
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup task status OK",
+    "record": {
+      "status": "success"
+    }
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup completed successfully",
+    "record": {
+      "errors": "unknown"
+    }
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup.finished",
+    "record": {
+      "status": "OK",
+      "errors": true
+    }
+  },
+  {
+    "state": "ambiguous",
+    "text": "backup completed successfully",
+    "record": {
+      "error_count": -1
+    }
+  }
+]

@@ -39,6 +39,7 @@ def emit(event, level=logging.INFO, **fields):
 
 
 SAMPLE_LIMIT = 500
+SUMMARY_BYTE_LIMIT = 480 * 1024  # Sable accepts at most 512 KiB, including the new evidence.
 WINDOWS = (5, 60, 1440)
 FRESH_SECONDS = 120
 _CACHE = {}
@@ -249,6 +250,8 @@ def summarize_batches(batches, window_minutes, *, now=None, request_id=None):
                 "last_record_at": last.isoformat() if last else None,
                 "age_seconds": age,
                 "received_records": len(records),
+                "queried_records": len(batch["events"]),
+                "processing_truncated": limited,
                 "parsed_records": len(valid),
                 "unparsed_or_duplicate_records": len(records) - len(valid),
                 "limited": limited,
@@ -302,19 +305,29 @@ def summarize_batches(batches, window_minutes, *, now=None, request_id=None):
                     "timestamp": event["timestamp"],
                 }
             )
-    for client, count in disconnects.most_common(10):
+    for client, count in disconnects.most_common():
         if count >= 3:
             related = next(e for e in events if e["client_key"] == client)
             attention.append(
                 {
                     "type": "repeated_disconnects",
+                    "evidence_ids": [e["id"] for e in events if e["is_wifi"] and "disconnect" in e["event"].lower() and e["client_key"] == client],
                     "title": f"{related['client'] or 'Client'}: {count} disconnect events in the sample",
                     "event_id": related["id"],
                     "timestamp": related["timestamp"],
                 }
             )
     events.sort(key=lambda e: e["timestamp"], reverse=True)
-    return {
+    from daystrom.attention_unifi import detect_findings, FINDING_LIMIT
+    findings = detect_findings(events, attention, now)
+    presentation = {
+        "events": {"available":len(events), "returned":min(len(events),100), "omitted":max(0,len(events)-100)},
+        "attention": {"available":len(attention), "returned":min(len(attention),20), "omitted":max(0,len(attention)-20)},
+        "findings": {"available":len(findings), "returned":min(len(findings),FINDING_LIMIT), "omitted":max(0,len(findings)-FINDING_LIMIT)},
+        "finding_evidence_omitted":sum(e["evidence_omitted"] for e in findings[:FINDING_LIMIT]),
+        "finding_evidence_excerpted":sum(bool(e["excerpted_fields"]) for i in findings[:FINDING_LIMIT] for e in i["evidence"]),
+    }
+    result = {
         "ok": not errors,
         "partial": bool(errors) and len(errors) < 2,
         "request_id": request_id,
@@ -344,13 +357,33 @@ def summarize_batches(batches, window_minutes, *, now=None, request_id=None):
             "by_ap": leaders(aps),
             "by_ssid": leaders(ssids),
         },
-        "attention": attention[:20],
+        "attention": [{k:v for k,v in a.items() if k != 'evidence_ids'} for a in attention[:20]],
+        "findings": findings[:FINDING_LIMIT],
+        "finding_summary": {"evaluated_events":len(events), "detected":len(findings),
+                            "returned":min(len(findings),FINDING_LIMIT), "omitted":max(0,len(findings)-FINDING_LIMIT)},
+        "processing_truncated":any(f.get("limited") for f in feeds),
+        "presentation":presentation,
+        "response_byte_budget":SUMMARY_BYTE_LIMIT,
+        "presentation_truncated":any(presentation[k]["omitted"] for k in ("events","attention","findings")) or bool(presentation["finding_evidence_omitted"]) or bool(presentation["finding_evidence_excerpted"]),
         "notes": [
             "Recent records only; busy feeds may not cover the selected window. Counts are not complete totals.",
             "Reported byte sums are not verified bandwidth, billing usage or unique flows; sampling/counter semantics remain unverified.",
             "Quiet logs do not establish an outage. Radio details describe individual events, not live AP health.",
         ],
     }
+    # Preserve the existing consumer's byte limit without shortening detection.
+    # Only event display rows are trimmed; returned findings retain their excerpts.
+    def encoded_size():
+        return len(json.dumps(result, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode('utf-8'))
+    while encoded_size() > SUMMARY_BYTE_LIMIT and result['events']:
+        result['events'].pop()
+        presentation['events']['returned'] -= 1
+        presentation['events']['omitted'] += 1
+        result['presentation_truncated'] = True
+    if encoded_size() > SUMMARY_BYTE_LIMIT:
+        raise ValueError('UniFi finding response exceeds its bounded presentation budget')
+    return result
+
 
 
 def collect_unifi(client, window_minutes=5):
